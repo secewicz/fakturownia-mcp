@@ -68,7 +68,7 @@ server the bundle ships:
 claude mcp add fakturownia \
   -e FAKTUROWNIA_DOMAIN=mycompany \
   -e FAKTUROWNIA_API_TOKEN=... \
-  -- uvx --from git+https://github.com/secewicz/fakturownia-mcp.git@v0.4.1 fakturownia-mcp
+  -- uvx --from git+https://github.com/secewicz/fakturownia-mcp.git@v0.5.0 fakturownia-mcp
 ```
 
 Scope tip: add `--scope user` to make the server available in every project;
@@ -99,7 +99,7 @@ the exact reviewed GitHub release tag declared in its dependency metadata.
   "mcpServers": {
     "fakturownia": {
       "command": "/Users/you/.local/bin/uvx",
-      "args": ["--from", "git+https://github.com/secewicz/fakturownia-mcp.git@v0.4.1", "fakturownia-mcp"],
+      "args": ["--from", "git+https://github.com/secewicz/fakturownia-mcp.git@v0.5.0", "fakturownia-mcp"],
       "env": {
         "FAKTUROWNIA_DOMAIN": "mycompany",
         "FAKTUROWNIA_API_TOKEN": "..."
@@ -114,8 +114,8 @@ the exact reviewed GitHub release tag declared in its dependency metadata.
 The server speaks MCP over **stdio**. Any of these commands starts it:
 
 ```bash
-uvx --from git+https://github.com/secewicz/fakturownia-mcp.git@v0.4.1 fakturownia-mcp
-uv tool install git+https://github.com/secewicz/fakturownia-mcp.git@v0.4.1
+uvx --from git+https://github.com/secewicz/fakturownia-mcp.git@v0.5.0 fakturownia-mcp
+uv tool install git+https://github.com/secewicz/fakturownia-mcp.git@v0.5.0
 python -m fakturownia_mcp            # after uv tool install
 ```
 
@@ -124,7 +124,7 @@ python -m fakturownia_mcp            # after uv tool install
 ```bash
 npx @modelcontextprotocol/inspector \
   -e FAKTUROWNIA_DOMAIN=... -e FAKTUROWNIA_API_TOKEN=... \
-  uvx --from git+https://github.com/secewicz/fakturownia-mcp.git@v0.4.1 fakturownia-mcp
+  uvx --from git+https://github.com/secewicz/fakturownia-mcp.git@v0.5.0 fakturownia-mcp
 ```
 
 ## Monthly invoices and manual review
