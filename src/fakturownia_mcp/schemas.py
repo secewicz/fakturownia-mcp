@@ -144,12 +144,22 @@ ProductUpdateFields = Annotated[
 ]
 
 
+class InvoicePreflight(BaseModel):
+    """Check a monthly invoice against existing account records, without writing."""
+
+    model_config = ConfigDict(extra="forbid")
+    client_id: Annotated[int, Field(strict=True, gt=0)]
+    issue_date: DateStr
+    product_id: Annotated[int, Field(strict=True, gt=0)] | None = None
+
+
 class PositionInput(BaseModel):
     """One invoice line item; give total_price_gross or price_net."""
 
     model_config = ConfigDict(extra="allow")
 
     name: Annotated[str, Field(min_length=1, description="Line item name")]
+    quantity_unit: Annotated[str, Field(pattern=r"\S", description="Unit, e.g. mc")] | None = None
     quantity: Annotated[float, Field(gt=0, description="Quantity")] = 1
     tax: TaxRate = 23
     price_net: Annotated[float | str | None, Field(description="Unit net price")] = None
@@ -157,7 +167,8 @@ class PositionInput(BaseModel):
         float | str | None, Field(description="Total gross price for the line")
     ] = None
     product_id: Annotated[
-        int | None, Field(description="Existing product id to link this line to")
+        Annotated[int, Field(strict=True, gt=0)] | None,
+        Field(description="Existing product id to link this line to"),
     ] = None
 
 

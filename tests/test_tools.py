@@ -324,6 +324,7 @@ async def test_create_invoice_executes_when_approved() -> None:
         "create_invoice",
         {
             "buyer_name": "ACME Sp. z o.o.",
+            "create_only": False,
             "positions": [{"name": "Usługa", "total_price_gross": 123.0, "tax": 23}],
         },
         elicitation_callback=APPROVE,
@@ -339,6 +340,7 @@ async def test_create_invoice_private_person_without_tax_no() -> None:
         "create_invoice",
         {
             "kind": "vat",
+            "create_only": False,
             "buyer_name": "Paweł Sajdak",
             "buyer_company": False,
             "buyer_first_name": "Paweł",
@@ -416,7 +418,7 @@ async def test_create_client_private_person_requires_name_or_full_person_name() 
 async def test_create_invoice_declined_is_an_error() -> None:
     result = await call_tool(
         "create_invoice",
-        {"buyer_name": "ACME Sp. z o.o."},
+        {"buyer_name": "ACME Sp. z o.o.", "create_only": False},
         elicitation_callback=elicitation_cb(action="decline"),
     )
 

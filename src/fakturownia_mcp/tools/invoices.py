@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from pathlib import Path
 from typing import Annotated, Any
 
+from fakturownia_client import FakturowniaError
 from fakturownia_client.models import Invoice
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import Field, StrictBool
 
 from fakturownia_mcp import config
 from fakturownia_mcp.approval import format_fields, require_approval
@@ -31,6 +34,15 @@ from fakturownia_mcp.schemas import (
     PrintOption,
     full_record,
 )
+from fakturownia_mcp.tools.invoice_checks import (
+    CREATE_ONLY_BLOCK,
+    delivery_snapshot,
+    invoice_ui_base,
+    monthly_candidates,
+)
+
+# Serialise the final duplicate check and POST within this server process.
+_create_lock = asyncio.Lock()
 
 _READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 
@@ -40,6 +52,7 @@ def _summary(invoice: Invoice, *, include_positions: bool = False) -> dict[str, 
         "id": invoice.id,
         "number": invoice.number,
         "kind": invoice.kind,
+        "department_id": getattr(invoice, "department_id", None),
         "status": invoice.status,
         "issue_date": str(invoice.issue_date) if invoice.issue_date else None,
         "payment_to": str(invoice.payment_to) if invoice.payment_to else None,
@@ -153,12 +166,17 @@ def register(mcp: FastMCP) -> None:
         the numeric id from list_invoices — not the printed invoice number.
 
         Returns the complete invoice as stored in Fakturownia (can be large;
-        secret share-link fields are removed). Do not call it in a loop over many
+        secret share-link fields are removed), an authenticated ui_url, and a delivery
+        snapshot. Missing KSeF data does not rule out queued delivery. Do not call it in a loop over many
         invoices when the summaries already answer the question.
         """
         client = await config.get_client()
         invoice = await api_call(client.get_invoice(invoice_id))
-        return full_record(invoice)
+        return {
+            **full_record(invoice),
+            "ui_url": f"{invoice_ui_base(client)}/{invoice.id}",
+            "delivery": delivery_snapshot(invoice),
+        }
 
     @mcp.tool(
         annotations=ToolAnnotations(
@@ -198,8 +216,33 @@ def register(mcp: FastMCP) -> None:
             str | None, Field(description="Buyer country code, e.g. PL")
         ] = None,
         client_id: Annotated[
-            int | None, Field(description="Existing client id to bill (fills buyer data)")
+            Annotated[int, Field(gt=0, strict=True)] | None,
+            Field(description="Existing client id to bill (fills buyer data)"),
         ] = None,
+        department_id: Annotated[
+            Annotated[int, Field(strict=True, gt=0)] | None,
+            Field(
+                description="Seller department (dział) from list_departments. Applied during creation."
+            ),
+        ] = None,
+        payment_type: Annotated[
+            str, Field(pattern=r"\S", description="Payment method, e.g. transfer")
+        ]
+        | None = None,
+        exempt_tax_kind: Annotated[
+            str, Field(pattern=r"\S", description="Owner-provided VAT exemption basis for tax=zw")
+        ]
+        | None = None,
+        currency: Annotated[str, Field(pattern="^[A-Z]{3}$")] | None = None,
+        create_only: Annotated[
+            StrictBool,
+            Field(
+                description=(
+                    "Require no KSeF queue/submission or email. Defaults to true and fails closed if unprovable. "
+                    "False permits account automation and requires independent authorization for that risk."
+                )
+            ),
+        ] = True,
         kind: KindStr = "vat",
         issue_date: DateStr | None = None,
         sell_date: DateStr | None = None,
@@ -233,9 +276,12 @@ def register(mcp: FastMCP) -> None:
         not use this to modify an existing invoice — that is update_invoice /
         change_invoice_status.
 
-        Returns a summary of the created invoice: its id (for later tool calls)
-        and the assigned number. Example: create_invoice(client_id=123,
-        positions=[{"name": "Consulting", "quantity": 10, "price_net": 150, "tax": 23}]).
+        For monthly rent, preflight via get_department(invoice_preflight=...).
+        Keep create_only=true for manual review. If blocked, stop. Never fall back
+        to account automation. Email is always a separate tool and approval.
+
+        Returns id, assigned number, department_id and authenticated ui_url on success.
+        Verify with get_invoice. Never repeat an uncertain POST.
         """
         if client_id is None and not buyer_name:
             raise ToolError(
@@ -244,16 +290,14 @@ def register(mcp: FastMCP) -> None:
                 "client_id, e.g. create_invoice(client_id=123, positions=[...]); "
                 "use buyer_name only for a one-off buyer."
             )
-        buyer = buyer_name or f"client_id={client_id}"
-        described = ", ".join(
-            f"{p.quantity} x {p.name} ({p.total_price_gross or p.price_net})"
-            for p in (positions or [])
-        )
-        await require_approval(
-            ctx,
-            f"create {kind} invoice for {buyer}; positions: {described or '(none)'}",
-            confirm=confirm,
-        )
+        if create_only:
+            raise ToolError(CREATE_ONLY_BLOCK)
+        if (
+            department_id is not None
+            and any(str(pos.tax).lower() == "zw" for pos in positions or [])
+            and not exempt_tax_kind
+        ):
+            raise ToolError("Supply the confirmed exempt_tax_kind for exempt department invoices.")
         payload: dict[str, Any] = {
             "kind": kind,
             "buyer_name": buyer_name,
@@ -267,15 +311,53 @@ def register(mcp: FastMCP) -> None:
             "buyer_city": buyer_city,
             "buyer_country": buyer_country,
             "client_id": client_id,
+            "department_id": department_id,
+            "payment_type": payment_type,
+            "exempt_tax_kind": exempt_tax_kind,
+            "currency": currency,
             "issue_date": issue_date,
             "sell_date": sell_date,
             "payment_to": payment_to,
             "positions": [p.model_dump(exclude_none=True) for p in (positions or [])],
         }
         payload = {k: v for k, v in payload.items() if v is not None}
-        client = await config.get_client()
-        invoice = await api_call(client.create_invoice(payload))
-        return _summary(invoice)
+        await require_approval(
+            ctx,
+            "Create invoice using account defaults (may queue or send to KSeF). "
+            "Email is a separate action. " + json.dumps(payload, ensure_ascii=False),
+            confirm=confirm,
+        )
+        async with _create_lock, config.invoice_writer() as client:
+            # Validate the origin before any write, even if the API later omits a number.
+            ui_base = invoice_ui_base(client)
+            if department_id is not None and client_id is not None:
+                matches = await api_call(
+                    monthly_candidates(client, department_id, client_id, issue_date, kind)
+                )
+                if matches:
+                    raise ToolError(
+                        f"Possible duplicate for this client, department and issue month. "
+                        f"Check invoice {matches[0]['id']} with get_invoice. No invoice created."
+                    )
+            try:
+                invoice = await client.create_invoice(payload)
+            except FakturowniaError as exc:
+                raise ToolError(
+                    f"Invoice creation could not be verified ({type(exc).__name__}). Do not retry. "
+                    "Check list_invoices and get_invoice before taking further action."
+                ) from exc
+            result = {
+                **_summary(invoice),
+                "ui_url": f"{ui_base}/{invoice.id}",
+                "delivery": delivery_snapshot(invoice),
+            }
+            if not invoice.number or (
+                department_id is not None and str(result["department_id"]) != str(department_id)
+            ):
+                result["warning"] = (
+                    "Creation returned an unverified number or department. Do not retry. Check get_invoice."
+                )
+            return result
 
     @mcp.tool(
         annotations=ToolAnnotations(
