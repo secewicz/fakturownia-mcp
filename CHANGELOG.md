@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/), versioning: SemVer.
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
 - Added department-aware invoice creation, payment method, currency, VAT exemption
   basis, line units, department shortcuts, monthly preflight and invoice status.
 - **Breaking:** create-only is the default and refuses the POST when delivery
