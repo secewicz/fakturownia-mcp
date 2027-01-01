@@ -127,13 +127,53 @@ npx @modelcontextprotocol/inspector \
   uvx --from git+https://github.com/secewicz/fakturownia-mcp.git@v0.4.1 fakturownia-mcp
 ```
 
+## Monthly invoices and manual review
+
+**Breaking safety default.** `create_invoice` defaults to `create_only=true`.
+This requires a guarantee that saving cannot send or queue the invoice for KSeF
+or email. The [KSeF API guide](https://github.com/fakturownia/API/blob/master/KSeF.md)
+documents account-wide automation and an explicit send request. It does not
+document an atomic per-invoice opt-out from that automation. Omitting a send
+flag, a prior UI check and a later null status cannot supply that guarantee.
+The MCP therefore refuses this mode before approval or network access, even
+with confirmation or skip-confirm enabled. Stop for owner review. Never retry
+a blocked request with weaker settings.
+
+1. Select the seller by `list_departments` shortcut and numeric id. Use
+   `get_department(department_id=106, invoice_preflight={"client_id": 5,
+   "product_id": 9, "issue_date": "2026-02-01"})` to read the department,
+   check the linked client and optional product, and find potential duplicate
+   VAT invoices. Inspect the seller, account and numbering pattern. The returned
+   `invoice_preflight.create_only_allowed` is currently false.
+2. For workflows that explicitly authorize account automation, the existing
+   standard creation path requires `create_only=false` and the usual approval.
+   This is unsuitable for manual-only submission. Supply `department_id` at
+   creation. The [invoice API](https://github.com/fakturownia/API#faktury)
+   resolves the seller on that POST. Use `client_id`, `payment_type` (e.g.
+   `transfer`), `currency`, and the account's `exempt_tax_kind` for `zw`.
+   Confirm the exemption basis with the owner and check the account supports it.
+   Line items accept `product_id`, `name`, `quantity`, `quantity_unit`, `tax`,
+   and `price_net` or `total_price_gross`. No second update or email is issued.
+3. For a department and linked client, standard creation checks all pages of
+   sales invoices of the same kind and issue month (current month by default).
+   Any matching or unknown department blocks the POST. This conservative check
+   can flag separate sales. The check and write are serialized in one process,
+   not across clients. There is no distributed idempotency guarantee. On an
+   ambiguous result, reconcile with `list_invoices` before any further action.
+4. Use the returned `id`, `number` and `ui_url` (requires login). Verify the
+   department, seller, bank account, series, amounts and positions via
+   `get_invoice(invoice_id=...)`. Its `delivery` snapshot reports KSeF fields
+   when present. `processing` means queued. Missing fields are unknown. Email
+   delivery cannot be inferred from payment status. The owner submits manually
+   in Fakturownia. Email requires a separate explicit `send_invoice_by_email`.
+
 ## Tools
 
 | Tool | Description |
 |---|---|
 | `list_invoices` | Search sales or **cost/expense** invoices; use `period="all"` and paginate for full history, and `include_positions=true` to return every line item |
-| `get_invoice` | Full invoice with positions |
-| `create_invoice` 🔒 | Issue an invoice: buyer by `client_id` or `buyer_*` fields, typed positions, any document kind (`vat`, `proforma`, …) |
+| `get_invoice` | Full invoice with positions, authenticated UI link and delivery snapshot |
+| `create_invoice` 🔒 | Issue an invoice with typed seller department and line items. The default create-only mode currently refuses writes (see below). |
 | `update_invoice` 🔒 | Partial update, e.g. `{"buyer_email": "x@y.pl"}`; prefer the dedicated approval-status tool for cost workflow changes |
 | `change_invoice_status` 🔒 | `issued` / `sent` / `paid` / `partial` / `rejected` |
 | `change_cost_invoice_approval_status` 🔒 | Cost invoices only: `received` (otrzymana), `accepted` (zatwierdzona), or `rejected` (odrzucona) |

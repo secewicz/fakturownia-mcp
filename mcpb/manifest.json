@@ -46,8 +46,8 @@
   },
   "tools": [
     { "name": "list_invoices", "description": "Search invoices by period, client, number, kind; income=false lists expenses" },
-    { "name": "get_invoice", "description": "Full invoice record with line items" },
-    { "name": "create_invoice", "description": "Issue an invoice (approval required)" },
+    { "name": "get_invoice", "description": "Full invoice record with line items, authenticated link and delivery snapshot" },
+    { "name": "create_invoice", "description": "Issue an invoice with a department (approval required, strict create-only blocked)" },
     { "name": "update_invoice", "description": "Partial invoice update (approval required)" },
     { "name": "change_invoice_status", "description": "Set issued/sent/paid/partial/rejected (approval required)" },
     { "name": "change_cost_invoice_approval_status", "description": "Set a cost invoice to received/accepted/rejected (approval required)" },

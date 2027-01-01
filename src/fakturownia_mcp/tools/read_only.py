@@ -6,12 +6,14 @@ from typing import Annotated, Any
 
 from fakturownia_client.models import ApiRecord
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from fakturownia_mcp import config
 from fakturownia_mcp.errors import api_call
-from fakturownia_mcp.schemas import DateStr, Page, PerPage, full_record
+from fakturownia_mcp.schemas import DateStr, InvoicePreflight, Page, PerPage, full_record
+from fakturownia_mcp.tools.invoice_checks import preflight
 
 _READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 
@@ -153,16 +155,33 @@ def register(mcp: FastMCP) -> None:
 
     @mcp.tool(annotations=_READ.model_copy(update={"title": "List departments"}))
     async def list_departments(page: Page = 1, per_page: PerPage = 25) -> dict[str, Any]:
-        """List departments as compact summaries. Use this to discover seller-department ids for document context; do not confuse departments with issuers. Returns {"departments": [...], "page", "has_more"}; call get_department for the full record."""
+        """List departments with ids and shortcuts when available. Use this to discover seller-department ids for document context; do not confuse departments with issuers. Returns {"departments": [...], "page", "has_more"}; call get_department for the full record."""
         client = await config.get_client()
         records = await api_call(client.list_departments(page=page, per_page=per_page))
-        return _list_result(records, "departments", page, per_page)
+        result = _list_result(records, "departments", page, per_page)
+        for summary, record in zip(result["departments"], records, strict=True):
+            if shortcut := getattr(record, "shortcut", None):
+                summary["shortcut"] = shortcut
+        return result
 
     @mcp.tool(annotations=_READ.model_copy(update={"title": "Get department"}))
-    async def get_department(department_id: int) -> dict[str, Any]:
-        """Get one department by numeric id. Use an id returned by list_departments; do not pass an issuer id. Returns the full department record with secret and public-link fields redacted."""
+    async def get_department(
+        department_id: Annotated[int, Field(strict=True, gt=0)],
+        invoice_preflight: InvoicePreflight | None = None,
+    ) -> dict[str, Any]:
+        """Get a seller department by id from list_departments (not an issuer id).
+
+        Pass invoice_preflight with client_id, issue_date and optional product_id for a
+        read-only monthly VAT invoice check. Returns a redacted department record and,
+        when requested, possible duplicates and whether create-only is safe.
+        """
         client = await config.get_client()
-        return await _get_record(client.get_department(department_id))
+        record = await _get_record(client.get_department(department_id))
+        if invoice_preflight is not None:
+            if record["id"] != department_id or record.get("deleted"):
+                raise ToolError("Department unavailable or returned an unexpected id.")
+            record["invoice_preflight"] = await preflight(client, department_id, invoice_preflight)
+        return record
 
     @mcp.tool(annotations=_READ.model_copy(update={"title": "List issuers"}))
     async def list_issuers(page: Page = 1, per_page: PerPage = 25) -> dict[str, Any]:

@@ -18,6 +18,10 @@ Conventions: dates are YYYY-MM-DD; amounts are strings in the account
 currency (typically PLN); ids are numeric and come from list_* tools —
 printed document numbers like '15/2025' are NOT ids.
 
+For owner-reviewed invoices keep create_only=true. Use get_department with
+invoice_preflight to check duplicates and delivery safety. If blocked, stop.
+Never weaken the mode or retry an uncertain create. Check get_invoice for status.
+
 Workflow: list_* tools return compact summaries (fetch details with get_*).
 Before creating a client or invoicing by buyer_* fields, search with
 list_clients (by tax_no/name) and prefer create_invoice(client_id=...) to

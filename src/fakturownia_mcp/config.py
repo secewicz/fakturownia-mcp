@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fakturownia_client import AsyncFakturowniaClient
@@ -36,7 +38,7 @@ _owned = False
 _lock = asyncio.Lock()
 
 
-def _build_client() -> AsyncFakturowniaClient:
+def _build_client(*, max_retries: int = 3) -> AsyncFakturowniaClient:
     domain = _env("DOMAIN")
     token = _env("API_TOKEN")
     missing = [name for name, value in ((ENV_DOMAIN, domain), (ENV_TOKEN, token)) if not value]
@@ -55,7 +57,7 @@ def _build_client() -> AsyncFakturowniaClient:
         raise ConfigError(
             f"{ENV_TIMEOUT} must be a number of seconds, got {raw_timeout!r}"
         ) from exc
-    return AsyncFakturowniaClient(domain, token, timeout=timeout)
+    return AsyncFakturowniaClient(domain, token, timeout=timeout, max_retries=max_retries)
 
 
 async def get_client() -> AsyncFakturowniaClient:
@@ -67,6 +69,17 @@ async def get_client() -> AsyncFakturowniaClient:
                 _client = _build_client()
                 _owned = True
     return _client
+
+
+@asynccontextmanager
+async def invoice_writer() -> AsyncIterator[AsyncFakturowniaClient]:
+    """Never replay an invoice POST on a timeout or 5xx. Keep normal retries for reads."""
+    if _client is not None and not _owned:
+        # The caller owns an injected transport (offline tests).
+        yield _client
+        return
+    async with _build_client(max_retries=0) as writer:
+        yield writer
 
 
 def set_client(client: AsyncFakturowniaClient | None) -> None:
